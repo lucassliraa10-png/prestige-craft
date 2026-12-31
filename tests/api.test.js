@@ -433,6 +433,10 @@ async function main() {
   ok('admin customer list shows order totals and block/unblock is enforced');
 
   /* ------------------------------------------------------------------ profile + logout */
+  const relogin = await call(alice, 'POST', '/api/login', {
+    json: { email: 'alice@prestige.test', password: CUSTOMER_PASSWORD },
+  });
+  assert.equal(relogin.status, 200, 'customer can log in again after being unblocked');
   const profile = await call(alice, 'PATCH', '/api/me', { json: { display_name: 'Alice Silva', minecraft_username: 'Alice_New' } });
   assert.equal(profile.status, 200);
   assert.equal(profile.data.customer.minecraft_username, 'Alice_New');
