@@ -126,7 +126,7 @@ async function main() {
     json: { email: 'bad@prestige.test', password: CUSTOMER_PASSWORD, display_name: 'Bad', minecraft_username: 'x' },
   });
   assert.equal(badMc.status, 422, 'invalid minecraft username rejected');
-  assert.equal(badMc.data.code || badMc.data.error, 'invalid_minecraft_username');
+  assert.equal(badMc.data.error && badMc.data.error.code, 'invalid_minecraft_username');
 
   const weakPw = await call(visitor, 'POST', '/api/register', {
     json: { email: 'weak@prestige.test', password: '123', display_name: 'Weak', minecraft_username: 'ValidName' },
