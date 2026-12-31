@@ -45,10 +45,11 @@ router.post('/auth/login', (req, res) => {
     audit({ req, actorType: 'admin', actor: { id: adminRow?.id || null, email }, action: 'admin.login_failed' });
     throw new u.HttpError(401, 'invalid_credentials', 'Credenciais administrativas inválidas.');
   }
+  run('UPDATE admin_users SET last_login_at = ?, updated_at = ? WHERE id = ?', [u.nowIso(), u.nowIso(), adminRow.id]);
   const session = auth.createSession('admin', adminRow.id, req, auth.ADMIN_SESSION_MS);
   auth.setSessionCookie(req, res, auth.COOKIE_ADMIN, session.token, auth.ADMIN_SESSION_MS);
   audit({ req, actorType: 'admin', actor: adminRow, action: 'admin.login', entityType: 'admin_user', entityId: adminRow.id });
-  res.json({ admin: auth.publicAdmin(adminRow) });
+  res.json({ admin: auth.publicAdmin(loadAdminWithPermissions(adminRow.id)) });
 });
 
 router.post('/auth/logout', (req, res) => {
@@ -63,6 +64,17 @@ router.post('/auth/logout', (req, res) => {
 router.get('/auth/me', (req, res) => {
   res.json({ admin: req.admin ? auth.publicAdmin(req.admin) : null });
 });
+
+function loadAdminWithPermissions(adminId) {
+  const admin = get(
+    `SELECT a.*, r.name AS role_name, r.is_system AS role_is_system
+       FROM admin_users a JOIN admin_roles r ON r.id = a.role_id WHERE a.id = ?`,
+    [adminId],
+  );
+  if (!admin) return null;
+  admin.permissions = all('SELECT permission_key FROM admin_role_permissions WHERE role_id = ?', [admin.role_id]).map((row) => row.permission_key);
+  return admin;
+}
 
 /* ------------------------------------------------- everything below requires admin */
 
@@ -597,13 +609,13 @@ function validatePermissionList(perms) {
 }
 
 function serializeRole(row) {
-  const perms = all('SELECT permission FROM admin_permissions WHERE role_id = ? ORDER BY permission ASC', [row.id]).map((p) => p.permission);
+  const perms = all('SELECT permission_key FROM admin_role_permissions WHERE role_id = ? ORDER BY permission_key ASC', [row.id]).map((p) => p.permission_key);
   const count = get('SELECT COUNT(*) AS c FROM admin_users WHERE role_id = ?', [row.id]).c;
   return { key: row.id, label: row.name, description: row.description || '', is_system: Boolean(row.is_system), permissions: perms, admins_count: count };
 }
 
 router.get('/roles', (req, res) => {
-  const rows = all('SELECT * FROM roles ORDER BY is_system DESC, name ASC');
+  const rows = all('SELECT * FROM admin_roles ORDER BY is_system DESC, name ASC');
   res.json({ roles: rows.map(serializeRole) });
 });
 
@@ -613,28 +625,28 @@ router.post('/roles', (req, res) => {
   const description = req.body.description == null ? '' : u.asString(req.body.description, 120) ?? '';
   const permissions = validatePermissionList(req.body.permissions || []);
   if (!permissions.length) throw new u.HttpError(422, 'invalid_permissions', 'Selecione ao menos uma permissão.');
-  if (get('SELECT id FROM roles WHERE LOWER(name) = LOWER(?)', [name])) {
+  if (get('SELECT id FROM admin_roles WHERE LOWER(name) = LOWER(?)', [name])) {
     throw new u.HttpError(409, 'role_exists', 'Já existe um cargo com este nome.');
   }
   const id = 'role-' + u.uuid().slice(0, 8);
   const now = u.nowIso();
   tx(() => {
-    run('INSERT INTO roles (id, name, description, is_system, created_at, updated_at) VALUES (?, ?, ?, 0, ?, ?)', [id, name, description, now, now]);
-    for (const permission of permissions) run('INSERT INTO admin_permissions (role_id, permission) VALUES (?, ?)', [id, permission]);
+    run('INSERT INTO admin_roles (id, name, description, is_system, created_at, updated_at) VALUES (?, ?, ?, 0, ?, ?)', [id, name, description, now, now]);
+    for (const permission of permissions) run('INSERT INTO admin_role_permissions (role_id, permission_key) VALUES (?, ?)', [id, permission]);
   });
   audit({ req, actorType: 'admin', actor: req.admin, action: 'role.created', entityType: 'role', entityId: id, details: { name, permissions } });
-  res.status(201).json({ role: serializeRole(get('SELECT * FROM roles WHERE id = ?', [id])) });
+  res.status(201).json({ role: serializeRole(get('SELECT * FROM admin_roles WHERE id = ?', [id])) });
 });
 
 router.patch('/roles/:id', (req, res) => {
-  const role = get('SELECT * FROM roles WHERE id = ?', [req.params.id]);
+  const role = get('SELECT * FROM admin_roles WHERE id = ?', [req.params.id]);
   if (!role) throw new u.HttpError(404, 'role_not_found', 'Cargo não encontrado.');
   if (role.is_system) throw new u.HttpError(409, 'system_role', 'Cargos do sistema não podem ser alterados.');
   let name = role.name;
   if (req.body.name !== undefined) {
     name = u.asString(req.body.name, 40, { min: 2 });
     if (!name) throw new u.HttpError(422, 'invalid_name', 'Informe um nome para o cargo (2 a 40 caracteres).');
-    if (get('SELECT id FROM roles WHERE LOWER(name) = LOWER(?) AND id != ?', [name, role.id])) {
+    if (get('SELECT id FROM admin_roles WHERE LOWER(name) = LOWER(?) AND id != ?', [name, role.id])) {
       throw new u.HttpError(409, 'role_exists', 'Já existe um cargo com este nome.');
     }
   }
@@ -642,25 +654,25 @@ router.patch('/roles/:id', (req, res) => {
   const permissions = req.body.permissions === undefined ? null : validatePermissionList(req.body.permissions);
   if (permissions && !permissions.length) throw new u.HttpError(422, 'invalid_permissions', 'Selecione ao menos uma permissão.');
   tx(() => {
-    run('UPDATE roles SET name = ?, description = ?, updated_at = ? WHERE id = ?', [name, description, u.nowIso(), role.id]);
+    run('UPDATE admin_roles SET name = ?, description = ?, updated_at = ? WHERE id = ?', [name, description, u.nowIso(), role.id]);
     if (permissions) {
-      run('DELETE FROM admin_permissions WHERE role_id = ?', [role.id]);
-      for (const permission of permissions) run('INSERT INTO admin_permissions (role_id, permission) VALUES (?, ?)', [role.id, permission]);
+      run('DELETE FROM admin_role_permissions WHERE role_id = ?', [role.id]);
+      for (const permission of permissions) run('INSERT INTO admin_role_permissions (role_id, permission_key) VALUES (?, ?)', [role.id, permission]);
     }
   });
   audit({ req, actorType: 'admin', actor: req.admin, action: 'role.updated', entityType: 'role', entityId: role.id, details: { name, permissions } });
-  res.json({ role: serializeRole(get('SELECT * FROM roles WHERE id = ?', [role.id])) });
+  res.json({ role: serializeRole(get('SELECT * FROM admin_roles WHERE id = ?', [role.id])) });
 });
 
 router.delete('/roles/:id', (req, res) => {
-  const role = get('SELECT * FROM roles WHERE id = ?', [req.params.id]);
+  const role = get('SELECT * FROM admin_roles WHERE id = ?', [req.params.id]);
   if (!role) throw new u.HttpError(404, 'role_not_found', 'Cargo não encontrado.');
   if (role.is_system) throw new u.HttpError(409, 'system_role', 'Cargos do sistema não podem ser removidos.');
   const inUse = get('SELECT COUNT(*) AS c FROM admin_users WHERE role_id = ?', [role.id]).c;
   if (inUse > 0) throw new u.HttpError(409, 'role_in_use', 'Este cargo está atribuído a administradores. Reatribua-os antes de remover.');
   tx(() => {
-    run('DELETE FROM admin_permissions WHERE role_id = ?', [role.id]);
-    run('DELETE FROM roles WHERE id = ?', [role.id]);
+    run('DELETE FROM admin_role_permissions WHERE role_id = ?', [role.id]);
+    run('DELETE FROM admin_roles WHERE id = ?', [role.id]);
   });
   audit({ req, actorType: 'admin', actor: req.admin, action: 'role.deleted', entityType: 'role', entityId: role.id, details: { name: role.name } });
   res.json({ deleted: true });
@@ -669,7 +681,7 @@ router.delete('/roles/:id', (req, res) => {
 router.get('/admins', (req, res) => {
   const rows = all(
     `SELECT a.id, a.email, a.name, a.role_id, a.is_active, a.last_login_at, a.created_at, r.name AS role_name
-       FROM admin_users a JOIN roles r ON r.id = a.role_id ORDER BY a.created_at ASC`,
+       FROM admin_users a JOIN admin_roles r ON r.id = a.role_id ORDER BY a.created_at ASC`,
   );
   res.json({
     admins: rows.map((row) => ({
@@ -686,7 +698,7 @@ router.post('/admins', (req, res) => {
   const password = req.body.password;
   const pwError = u.validatePassword(password, { min: 10 });
   if (pwError) throw new u.HttpError(422, 'invalid_password', pwError);
-  const role = get('SELECT * FROM roles WHERE id = ?', [String(req.body.role_id || '')]);
+  const role = get('SELECT * FROM admin_roles WHERE id = ?', [String(req.body.role_id || '')]);
   if (!role) throw new u.HttpError(422, 'invalid_role', 'Cargo inválido.');
   if (get('SELECT id FROM admin_users WHERE email = ?', [email])) {
     throw new u.HttpError(409, 'admin_exists', 'Já existe um administrador com este e-mail.');
@@ -704,8 +716,8 @@ router.post('/admins', (req, res) => {
 
 function activeManagers() {
   return all(
-    `SELECT a.id FROM admin_users a JOIN admin_permissions p ON p.role_id = a.role_id
-      WHERE a.is_active = 1 AND p.permission = 'roles.manage'`,
+    `SELECT a.id FROM admin_users a JOIN admin_role_permissions p ON p.role_id = a.role_id
+      WHERE a.is_active = 1 AND p.permission_key = 'roles.manage'`,
   );
 }
 
@@ -720,7 +732,7 @@ router.patch('/admins/:id', (req, res) => {
   }
   if (req.body.role_id !== undefined) {
     if (target.id === req.admin.id) throw new u.HttpError(409, 'self_edit', 'Você não pode alterar o próprio cargo.');
-    const role = get('SELECT * FROM roles WHERE id = ?', [String(req.body.role_id)]);
+    const role = get('SELECT * FROM admin_roles WHERE id = ?', [String(req.body.role_id)]);
     if (!role) throw new u.HttpError(422, 'invalid_role', 'Cargo inválido.');
     updates.push('role_id = ?');
     params.push(role.id);
@@ -752,7 +764,7 @@ router.patch('/admins/:id', (req, res) => {
   audit({ req, actorType: 'admin', actor: req.admin, action: 'admin.updated', entityType: 'admin_user', entityId: target.id, details: { fields: Object.keys(req.body) } });
   const updated = get(
     `SELECT a.id, a.email, a.name, a.role_id, a.is_active, a.created_at, r.name AS role_name
-       FROM admin_users a JOIN roles r ON r.id = a.role_id WHERE a.id = ?`,
+       FROM admin_users a JOIN admin_roles r ON r.id = a.role_id WHERE a.id = ?`,
     [target.id],
   );
   res.json({ admin: { ...updated, is_active: Boolean(updated.is_active) } });

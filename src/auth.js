@@ -1,8 +1,9 @@
 'use strict';
 
 const crypto = require('node:crypto');
-const { run, get, all } = require('./db');
-const { nowIso, uuid, sha256, HttpError, clientIp } = require('./util');
+const { run, get, all, PERMISSIONS } = require('./db');
+const { nowIso, uuid, sha256, HttpError, clientIp, normalizeEmail, isValidEmail, validatePassword } = require('./util');
+const { audit } = require('./services/audit');
 
 const COOKIE_CUSTOMER = 'prestige_session';
 const COOKIE_ADMIN = 'prestige_admin';
@@ -204,7 +205,46 @@ function mutationGuard(req, res, next) {
   next();
 }
 
+function listPermissions() {
+  return PERMISSIONS.map(([key, label, group]) => ({ key, label, group }));
+}
+
+/**
+ * Provisions the first administrator from BOOTSTRAP_ADMIN_EMAIL / BOOTSTRAP_ADMIN_PASSWORD.
+ * Runs only when no admin exists yet — there is no public administrator registration.
+ */
+function bootstrapAdminFromEnv() {
+  const email = normalizeEmail(process.env.BOOTSTRAP_ADMIN_EMAIL || '');
+  const password = process.env.BOOTSTRAP_ADMIN_PASSWORD || '';
+  if (!email || !password) return false;
+  if (!isValidEmail(email)) {
+    console.warn('[bootstrap] BOOTSTRAP_ADMIN_EMAIL inválido; administrador inicial não foi criado.');
+    return false;
+  }
+  const existing = get('SELECT COUNT(*) AS c FROM admin_users');
+  if (existing && existing.c > 0) return false;
+  const pwError = validatePassword(password, { min: 10 });
+  if (pwError) {
+    console.warn('[bootstrap] BOOTSTRAP_ADMIN_PASSWORD atende à política? Não:', pwError);
+    return false;
+  }
+  const role = get("SELECT id FROM admin_roles WHERE id = 'role-owner'") || get('SELECT id FROM admin_roles ORDER BY is_system DESC LIMIT 1');
+  if (!role) return false;
+  const id = uuid();
+  const now = nowIso();
+  run(
+    'INSERT INTO admin_users (id, email, name, password_hash, role_id, is_active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?)',
+    [id, email, 'Proprietário', hashPassword(password), role.id, now, now],
+  );
+  audit({ actorType: 'system', action: 'admin.bootstrap_created', entityType: 'admin_user', entityId: id, details: { email } });
+  console.log('[bootstrap] Administrador proprietário provisionado a partir das variáveis de ambiente.');
+  return true;
+}
+
 module.exports = {
+  PERMISSIONS,
+  listPermissions,
+  bootstrapAdminFromEnv,
   COOKIE_CUSTOMER,
   COOKIE_ADMIN,
   CUSTOMER_SESSION_MS,
