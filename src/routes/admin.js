@@ -80,9 +80,13 @@ function loadAdminWithPermissions(adminId) {
 
 router.use(auth.requireAdmin);
 
+// Backend authorization for every privileged action: the admin must hold the
+// specific permission granted by their role. Never rely on the UI hiding tabs.
+const can = (permission) => auth.requirePermission(permission);
+
 /* ------------------------------------------------------------------ overview */
 
-router.get('/overview', (req, res) => {
+router.get('/overview', can('overview.view'), (req, res) => {
   const settings = getSettings();
   const payments = all('SELECT amount_cents, status, verified_at, created_at FROM payments');
   const startOfDay = new Date();
@@ -288,7 +292,7 @@ function getProductRow(id) {
   return row;
 }
 
-router.get('/products', (req, res) => {
+router.get('/products', can('products.manage'), (req, res) => {
   res.json({
     products: all('SELECT * FROM products ORDER BY sort_order ASC, name ASC').map((row) => serializeProduct(row, { admin: true })),
     presets: presetOptions(),
@@ -298,7 +302,7 @@ router.get('/products', (req, res) => {
   });
 });
 
-router.post('/products', (req, res) => {
+router.post('/products', can('products.manage'), (req, res) => {
   const data = validateProductInput(req.body || {}, { partial: false });
   let slug = data.slug || slugify(data.name);
   if (!slug) slug = 'kit-' + u.uuid().slice(0, 6);
@@ -326,7 +330,7 @@ router.post('/products', (req, res) => {
   res.status(201).json({ product: serializeProduct(getProductRow(id), { admin: true }) });
 });
 
-router.patch('/products/:id', (req, res) => {
+router.patch('/products/:id', can('products.manage'), (req, res) => {
   const existing = getProductRow(req.params.id);
   const data = validateProductInput(req.body || {}, { partial: true });
   if (data.slug && data.slug !== existing.slug && get('SELECT id FROM products WHERE slug = ?', [data.slug])) {
@@ -341,7 +345,7 @@ router.patch('/products/:id', (req, res) => {
   res.json({ product: serializeProduct(getProductRow(existing.id), { admin: true }) });
 });
 
-router.delete('/products/:id', (req, res) => {
+router.delete('/products/:id', can('products.manage'), (req, res) => {
   const existing = getProductRow(req.params.id);
   const used = get('SELECT COUNT(*) AS c FROM order_items WHERE product_id = ?', [existing.id]).c;
   if (used > 0) {
@@ -356,7 +360,7 @@ router.delete('/products/:id', (req, res) => {
 
 /* ------------------------------------------------------------------ customers */
 
-router.get('/customers', (req, res) => {
+router.get('/customers', can('customers.manage'), (req, res) => {
   const q = u.asString(req.query.q, 60) || '';
   const like = `%${q.toLowerCase()}%`;
   const rows = all(
@@ -373,7 +377,7 @@ router.get('/customers', (req, res) => {
   res.json({ customers: rows.map((row) => ({ ...row, is_blocked: Boolean(row.is_blocked) })) });
 });
 
-router.get('/customers/:id', (req, res) => {
+router.get('/customers/:id', can('customers.manage'), (req, res) => {
   const profile = get('SELECT * FROM profiles WHERE id = ?', [req.params.id]);
   if (!profile) throw new u.HttpError(404, 'customer_not_found', 'Cliente não encontrado.');
   const orders = all('SELECT * FROM orders WHERE user_id = ? ORDER BY created_at DESC LIMIT 60', [profile.id]);
@@ -397,7 +401,7 @@ router.get('/customers/:id', (req, res) => {
   });
 });
 
-router.patch('/customers/:id', (req, res) => {
+router.patch('/customers/:id', can('customers.manage'), (req, res) => {
   const profile = get('SELECT * FROM profiles WHERE id = ?', [req.params.id]);
   if (!profile) throw new u.HttpError(404, 'customer_not_found', 'Cliente não encontrado.');
   if (typeof req.body.is_blocked !== 'boolean') throw new u.HttpError(422, 'invalid_input', 'Informe is_blocked.');
@@ -415,7 +419,7 @@ router.patch('/customers/:id', (req, res) => {
   res.json({ ok: true, is_blocked: req.body.is_blocked });
 });
 
-router.post('/customers/:id/reset-link', (req, res) => {
+router.post('/customers/:id/reset-link', can('customers.manage'), (req, res) => {
   const profile = get('SELECT * FROM profiles WHERE id = ?', [req.params.id]);
   if (!profile) throw new u.HttpError(404, 'customer_not_found', 'Cliente não encontrado.');
   const token = require('node:crypto').randomBytes(32).toString('hex');
@@ -429,7 +433,7 @@ router.post('/customers/:id/reset-link', (req, res) => {
 
 /* ------------------------------------------------------------------ orders & payments */
 
-router.get('/orders', (req, res) => {
+router.get('/orders', can('orders.manage'), (req, res) => {
   const status = u.asString(req.query.status, 30) || '';
   const q = u.asString(req.query.q, 60) || '';
   const like = `%${q.toLowerCase()}%`;
@@ -456,12 +460,12 @@ function getOrderRow(id) {
   return order;
 }
 
-router.get('/orders/:id', (req, res) => {
+router.get('/orders/:id', can('orders.manage'), (req, res) => {
   const order = getOrderRow(req.params.id);
   res.json({ order: serializeOrderAdmin(order.id) });
 });
 
-router.post('/orders/:id/confirm-payment', (req, res) => {
+router.post('/orders/:id/confirm-payment', can('payments.verify'), (req, res) => {
   const order = getOrderRow(req.params.id);
   if (order.status === 'cancelled') throw new u.HttpError(409, 'order_cancelled', 'Pedido cancelado não pode ser confirmado.');
   if (order.status === 'paid' || order.status === 'delivered') {
@@ -492,7 +496,7 @@ router.post('/orders/:id/confirm-payment', (req, res) => {
   res.json({ order: serializeOrderAdmin(order.id), queued_items: queued, delivery_auto: getSettings().delivery_auto === '1' });
 });
 
-router.post('/orders/:id/reject-payment', (req, res) => {
+router.post('/orders/:id/reject-payment', can('payments.verify'), (req, res) => {
   const order = getOrderRow(req.params.id);
   const reason = u.asString(req.body.reason, 200) || 'Comprovante não reconhecido pela administração.';
   const payment = get('SELECT * FROM payments WHERE order_id = ? ORDER BY created_at DESC LIMIT 1', [order.id]);
@@ -518,7 +522,7 @@ router.post('/orders/:id/reject-payment', (req, res) => {
   res.json({ order: serializeOrderAdmin(order.id) });
 });
 
-router.post('/orders/:id/cancel', (req, res) => {
+router.post('/orders/:id/cancel', can('orders.manage'), (req, res) => {
   const order = getOrderRow(req.params.id);
   if (!['pending', 'awaiting_verification'].includes(order.status)) {
     throw new u.HttpError(409, 'cannot_cancel', 'Somente pedidos aguardando pagamento podem ser cancelados.');
@@ -536,7 +540,7 @@ router.post('/orders/:id/cancel', (req, res) => {
   res.json({ order: serializeOrderAdmin(order.id) });
 });
 
-router.post('/orders/:id/retry-delivery', async (req, res) => {
+router.post('/orders/:id/retry-delivery', can('delivery.manage'), async (req, res) => {
   const order = getOrderRow(req.params.id);
   const failed = all("SELECT * FROM delivery_queue WHERE order_id = ? AND status = 'failed'", [order.id]);
   if (!failed.length) throw new u.HttpError(409, 'nothing_to_retry', 'Nenhuma entrega falha para reenviar neste pedido.');
@@ -548,7 +552,7 @@ router.post('/orders/:id/retry-delivery', async (req, res) => {
 
 /* ------------------------------------------------------------------ delivery queue */
 
-router.get('/delivery', (req, res) => {
+router.get('/delivery', can('delivery.manage'), (req, res) => {
   const status = u.asString(req.query.status, 30) || '';
   const rows = all(
     `SELECT q.*, o.order_number, o.status AS order_status, p.email AS customer_email
@@ -569,13 +573,13 @@ router.get('/delivery', (req, res) => {
   });
 });
 
-router.post('/delivery/process', async (req, res) => {
+router.post('/delivery/process', can('delivery.manage'), async (req, res) => {
   const result = await processQueue({ force: true });
   audit({ req, actorType: 'admin', actor: req.admin, action: 'delivery.process_run', details: result });
   res.json(result);
 });
 
-router.post('/delivery/:id/retry', async (req, res) => {
+router.post('/delivery/:id/retry', can('delivery.manage'), async (req, res) => {
   const item = get('SELECT * FROM delivery_queue WHERE id = ?', [req.params.id]);
   if (!item) throw new u.HttpError(404, 'queue_item_not_found', 'Item de entrega não encontrado.');
   if (item.status === 'delivered') throw new u.HttpError(409, 'already_delivered', 'Esta entrega já foi concluída.');
@@ -594,7 +598,7 @@ router.post('/delivery/:id/retry', async (req, res) => {
 
 /* ------------------------------------------------------------------ roles & admins */
 
-router.get('/permissions', (req, res) => {
+router.get('/permissions', can('roles.manage'), (req, res) => {
   res.json({ permissions: auth.listPermissions() });
 });
 
@@ -614,12 +618,12 @@ function serializeRole(row) {
   return { key: row.id, label: row.name, description: row.description || '', is_system: Boolean(row.is_system), permissions: perms, admins_count: count };
 }
 
-router.get('/roles', (req, res) => {
+router.get('/roles', can('roles.manage'), (req, res) => {
   const rows = all('SELECT * FROM admin_roles ORDER BY is_system DESC, name ASC');
   res.json({ roles: rows.map(serializeRole) });
 });
 
-router.post('/roles', (req, res) => {
+router.post('/roles', can('roles.manage'), (req, res) => {
   const name = u.asString(req.body.name, 40, { min: 2 });
   if (!name) throw new u.HttpError(422, 'invalid_name', 'Informe um nome para o cargo (2 a 40 caracteres).');
   const description = req.body.description == null ? '' : u.asString(req.body.description, 120) ?? '';
@@ -638,7 +642,7 @@ router.post('/roles', (req, res) => {
   res.status(201).json({ role: serializeRole(get('SELECT * FROM admin_roles WHERE id = ?', [id])) });
 });
 
-router.patch('/roles/:id', (req, res) => {
+router.patch('/roles/:id', can('roles.manage'), (req, res) => {
   const role = get('SELECT * FROM admin_roles WHERE id = ?', [req.params.id]);
   if (!role) throw new u.HttpError(404, 'role_not_found', 'Cargo não encontrado.');
   if (role.is_system) throw new u.HttpError(409, 'system_role', 'Cargos do sistema não podem ser alterados.');
@@ -664,7 +668,7 @@ router.patch('/roles/:id', (req, res) => {
   res.json({ role: serializeRole(get('SELECT * FROM admin_roles WHERE id = ?', [role.id])) });
 });
 
-router.delete('/roles/:id', (req, res) => {
+router.delete('/roles/:id', can('roles.manage'), (req, res) => {
   const role = get('SELECT * FROM admin_roles WHERE id = ?', [req.params.id]);
   if (!role) throw new u.HttpError(404, 'role_not_found', 'Cargo não encontrado.');
   if (role.is_system) throw new u.HttpError(409, 'system_role', 'Cargos do sistema não podem ser removidos.');
@@ -678,7 +682,7 @@ router.delete('/roles/:id', (req, res) => {
   res.json({ deleted: true });
 });
 
-router.get('/admins', (req, res) => {
+router.get('/admins', can('roles.manage'), (req, res) => {
   const rows = all(
     `SELECT a.id, a.email, a.name, a.role_id, a.is_active, a.last_login_at, a.created_at, r.name AS role_name
        FROM admin_users a JOIN admin_roles r ON r.id = a.role_id ORDER BY a.created_at ASC`,
@@ -691,7 +695,7 @@ router.get('/admins', (req, res) => {
   });
 });
 
-router.post('/admins', (req, res) => {
+router.post('/admins', can('roles.manage'), (req, res) => {
   const email = u.normalizeEmail(req.body.email);
   if (!u.isValidEmail(email)) throw new u.HttpError(422, 'invalid_email', 'Informe um e-mail válido.');
   const name = req.body.name == null ? '' : u.asString(req.body.name, 60) ?? '';
@@ -721,7 +725,7 @@ function activeManagers() {
   );
 }
 
-router.patch('/admins/:id', (req, res) => {
+router.patch('/admins/:id', can('roles.manage'), (req, res) => {
   const target = get('SELECT * FROM admin_users WHERE id = ?', [req.params.id]);
   if (!target) throw new u.HttpError(404, 'admin_not_found', 'Administrador não encontrado.');
   const updates = [];
@@ -772,7 +776,7 @@ router.patch('/admins/:id', (req, res) => {
 
 /* ------------------------------------------------------------------ audit logs */
 
-router.get('/audit', (req, res) => {
+router.get('/audit', can('audit.view'), (req, res) => {
   const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 100, 1), 300);
   const actorType = u.asString(req.query.actor_type, 20) || '';
   const action = u.asString(req.query.action, 60) || '';
@@ -787,7 +791,7 @@ router.get('/audit', (req, res) => {
 
 /* ------------------------------------------------------------------ settings */
 
-router.get('/settings', (req, res) => {
+router.get('/settings', can('settings.manage'), (req, res) => {
   res.json({
     settings: getSettings(),
     integrations: {
@@ -798,7 +802,7 @@ router.get('/settings', (req, res) => {
   });
 });
 
-router.put('/settings', (req, res) => {
+router.put('/settings', can('settings.manage'), (req, res) => {
   const body = req.body || {};
   const allowed = new Set([
     'store_name', 'store_open', 'pix_key', 'pix_receiver_name', 'java_address', 'bedrock_address',
