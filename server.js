@@ -54,11 +54,8 @@ api.use((req, res, next) => {
 });
 api.use('/webhooks', express.raw({ type: () => true, limit: '200kb' }));
 
-api.use((req, res, next) => {
-  auth.attachCustomer(req);
-  auth.attachAdmin(req);
-  next();
-});
+api.use(auth.attachCustomer);
+api.use(auth.attachAdmin);
 
 api.use('/', require('./src/routes/auth'));
 api.use('/', require('./src/routes/store'));
