@@ -352,9 +352,11 @@ async function main() {
   const queueList = await call(admin, 'GET', '/api/admin/delivery');
   assert.equal(queueList.status, 200, 'delivery queue list');
   assert.ok(Array.isArray(queueList.data.queue) && queueList.data.queue.some((q) => q.order_id === order.id));
-  const logsView = await call(admin, 'GET', `/api/admin/delivery/${queue[0].id}`);
-  assert.equal(logsView.status, 200, 'delivery detail by queue id');
-  assert.ok(Array.isArray(logsView.data.logs));
+  const queueRow = queueList.data.queue.find((q) => q.order_id === order.id);
+  assert.ok(Array.isArray(queueRow.logs), 'queue list rows expose attempt logs');
+  assert.ok(Array.isArray(queue[0].logs), 'order detail exposes delivery attempt logs');
+  assert.ok(queueRow.order_number, 'queue row carries the order number');
+  assert.equal(queueList.data.integrations.rcon.configured, false);
   ok('admin delivery endpoints expose queue and logs');
 
   /* ------------------------------------------------------------------ product CRUD */
