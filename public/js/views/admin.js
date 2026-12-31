@@ -281,7 +281,7 @@ async function overviewTab(el) {
         <h3 style="margin-bottom:10px">Kits mais vendidos</h3>
         ${tableHtml(
           ['Produto', 'Vendas'],
-          top.map((p) => `<tr><td>${esc(p.product_name || p.name || '—')}</td><td>${esc(String(p.vendas ?? p.sales ?? p.total ?? p.count ?? 0))}</td></tr>`).join(''),
+          top.map((p) => `<tr><td>${esc(p.product_name || p.name || '—')}</td><td>${esc(String(p.units ?? 0))}${p.revenue_cents ? ` · ${money(p.revenue_cents)}` : ''}</td></tr>`).join(''),
           emptyState('box', 'Sem vendas ainda', 'Os kits mais vendidos aparecerão aqui após as primeiras compras.'),
         )}
       </section>
@@ -291,7 +291,7 @@ async function overviewTab(el) {
           ['Pedido', 'Cliente', 'Valor', 'Status'],
           recent.map((o) => `
             <tr>
-              <td><button class="btn btn-ghost btn-sm" type="button" data-open-order="${esc(o.id)}">#${esc(String(o.order_number ?? o.order_number ?? ''))}</button></td>
+              <td><button class="btn btn-ghost btn-sm" type="button" data-open-order="${esc(o.id)}">#${esc(String(o.order_number ?? ''))}</button></td>
               <td>${esc(o.customer_email || o.customer_name || '—')}</td>
               <td>${money(o.amount_cents)}</td>
               <td>${pill(ORDER_STATUS, o.status)}</td>
@@ -415,7 +415,7 @@ function paintOrderModal(order, opts) {
           ${canDeliver && d.status !== 'delivered' && d.status !== 'processing' ? `<button class="btn btn-dark btn-sm" type="button" data-retry-item="${esc(d.id)}">${icon('refresh')} Repetir</button>` : ''}
         </div>
       </div>
-      ${(d.logs || []).length ? `<div class="log-block" style="margin-top:8px">${esc(d.logs.map((l) => `[${l.created_at}] ${l.outcome || l.status || ''}${l.message ? ` — ${l.message}` : ''}${l.response ? ` — ${l.response}` : ''}`).join('\n'))}</div>` : ''}
+      ${(d.logs || []).length ? `<div class="log-block" style="margin-top:8px">${esc(d.logs.map((l) => `[${fmtDate(l.created_at)}] tentativa ${l.attempt ?? '?'} · ${l.status || ''}${l.error ? ` — erro: ${l.error}` : ''}${l.response ? ` — resposta: ${l.response}` : ''}`).join('\n'))}</div>` : ''}
     </div>`).join('');
 
   const html = `
@@ -451,7 +451,7 @@ function paintOrderModal(order, opts) {
         ${p.verified_at ? kvRow('Confirmado em', esc(fmtDate(p.verified_at))) : ''}
         ${p.verified_by_email ? kvRow('Confirmado por', esc(p.verified_by_email)) : ''}
         ${p.rejection_reason ? kvRow('Motivo da recusa', esc(p.rejection_reason)) : ''}
-        ${kvRow('Comprovante', `<a class="btn btn-dark btn-sm" href="/api/receipts/${esc(order.id)}" target="_blank" rel="noopener">${icon('eye')} Ver comprovante</a>`)}
+        ${kvRow('Comprovante', p.has_receipt ? `<a class="btn btn-dark btn-sm" href="/api/receipts/${esc(order.id)}" target="_blank" rel="noopener">${icon('eye')} Ver comprovante</a>` : '<span style="color:var(--muted)">Sem comprovante enviado</span>')}
       </div>
       <div class="form-actions" style="margin-top:12px">
         ${canPay && pendingPay ? `
@@ -478,7 +478,6 @@ function paintOrderModal(order, opts) {
 
       card.querySelector('[data-order-act="confirm"]')?.addEventListener('click', async () => {
         const ok = await confirmModal({
-          titleot: undefined,
           title: 'Confirmar pagamento',
           message: `Confirmar o recebimento de ${money(order.amount_cents)} do pedido #${order.order_number} e liberar a entrega?`,
           confirmLabel: 'Confirmar pagamento',
@@ -668,10 +667,11 @@ function openProductModal(product, meta, el) {
   const presets = meta.presets || [];
   const iconsList = meta.icons && meta.icons.length ? meta.icons : ['diamond', 'sword', 'crown', 'emerald', 'flame', 'star', 'shield', 'chest'];
   const accents = meta.accents && meta.accents.length ? meta.accents : ['gold', 'diamond', 'amethyst', 'redstone'];
-  const cats = meta.categories && meta.categories.length ? meta.categories : [{ key: 'kits', label: 'Kits' }, { key: 'vantagens', label: 'Vantagens' }, { key: 'extras', label: 'Extras' }];
+  const catLabels = { kits: 'Kits', vantagens: 'Vantagens', extras: 'Extras' };
+  const cats = meta.categories && meta.categories.length ? meta.categories : ['kits', 'vantagens', 'extras'];
   const catOptions = cats.map((c) => {
     const key = c.key || c.value || c;
-    const label = c.label || c.name || key;
+    const label = c.label || c.name || catLabels[key] || key;
     return `<option value="${esc(key)}" ${(product?.category || 'kits') === key ? 'selected' : ''}>${esc(label)}</option>`;
   }).join('');
 
@@ -1105,7 +1105,7 @@ async function rolesTab(el) {
   });
   el.querySelectorAll('[data-edit-role]').forEach((b) => {
     b.addEventListener('click', () => {
-      const r = roles.find((x) => String(x.id) === b.dataset.editRole);
+      const r = roles.find((x) => String(x.id ?? x.key) === b.dataset.editRole);
       if (r) openRoleModal(r, permissions, el);
     });
   });
@@ -1184,6 +1184,7 @@ function openAdminModal(adminRow, roles, el) {
         if (isEdit && card.querySelector('#af-active')) body.is_active = card.querySelector('#af-active').checked;
         if (password) body.password = password;
         if (!isEdit) body.email = card.querySelector('#af-email').value.trim();
+        if (isEdit && adminRow && String(adminRow.role_id) === String(body.role_id)) delete body.role_id;
         try {
           if (isEdit) await api.patch(`/admin/admins/${adminRow.id}`, body);
           else await api.post('/admin/admins', body);
@@ -1250,7 +1251,6 @@ function openRoleModal(role, permissions, el) {
         if (!name) { err.textContent = 'Informe o nome do cargo.'; err.hidden = false; return; }
         if (!perms.length) { err.textContent = 'Selecione pelo menos uma permissão.'; err.hidden = false; return; }
         const body = { name, description: card.querySelector('#rf-desc').value.trim(), permissions: perms };
-        if (isEdit) body.label = name;
         try {
           const id = role?.id ?? role?.key;
           if (isEdit) await api.patch(`/admin/roles/${id}`, body);
