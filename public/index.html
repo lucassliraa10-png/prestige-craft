@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#070808">
+  <meta name="description" content="PRESTIGE CRAFT — loja oficial de kits e vantagens para o servidor. Pagamento via PIX e entrega automática no Minecraft Java.">
+  <title>PRESTIGE CRAFT — Loja Oficial</title>
+  <link rel="icon" href="/logo.webp" type="image/webp">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Orbitron:wght@500;600;700;800;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+  <canvas id="ambient-particles" aria-hidden="true"></canvas>
+  <div class="ambient-glow" aria-hidden="true"></div>
+
+  <header class="site-header" id="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#/" id="brand-logo" aria-label="PRESTIGE CRAFT — início">
+        <img src="/logo.webp" alt="" class="brand-mark" width="44" height="44">
+        <span class="brand-text">
+          <span class="brand-name" id="brand-name">PRESTIGE</span>
+          <span class="brand-sub">OFFICIAL STORE</span>
+        </span>
+        <span class="sr-only" id="logo-click-hint"></span>
+      </a>
+
+      <nav class="main-nav" id="main-nav" aria-label="Navegação principal">
+        <a href="#/" data-nav="home" class="nav-link">Início</a>
+        <a href="#/loja" data-nav="loja" class="nav-link">Loja</a>
+        <a href="#/?sec=como-comprar" data-nav="ajuda" class="nav-link">Como comprar</a>
+        <a href="#/conta" data-nav="conta" class="nav-link">Minha conta</a>
+      </nav>
+
+      <div class="header-actions">
+        <div class="server-status" id="header-server-status" title="Status do servidor">
+          <span class="status-dot"></span><span class="status-label">ONLINE</span>
+        </div>
+        <a href="#/conta" class="btn btn-ghost btn-sm" id="header-account-btn">Entrar</a>
+        <a href="#/loja" class="btn btn-gold btn-sm header-cta">Comprar agora</a>
+        <button class="menu-toggle" id="menu-toggle" aria-label="Abrir menu" aria-expanded="false">
+          <span></span><span></span><span></span>
+        </button>
+      </div>
+    </div>
+    <div class="admin-reveal" id="admin-reveal" hidden>
+      <a href="#/admin" class="admin-reveal-link">Acesso administrativo</a>
+    </div>
+  </header>
+
+  <main id="app" tabindex="-1">
+    <div class="page-loader">
+      <div class="loader-ring"></div>
+      <p>Carregando PRESTIGE…</p>
+    </div>
+  </main>
+
+  <footer class="site-footer" id="site-footer">
+    <div class="container footer-grid">
+      <div class="footer-brand">
+        <a class="brand" href="#/">
+          <img src="/logo.webp" alt="" class="brand-mark" width="42" height="42">
+          <span class="brand-text">
+            <span class="brand-name">PRESTIGE</span>
+            <span class="brand-sub">OFFICIAL STORE</span>
+          </span>
+        </a>
+        <p class="footer-desc">A loja oficial do PRESTIGE. Kits exclusivos com pagamento via PIX e entrega automática para Minecraft Java.</p>
+        <div class="footer-server">
+          <span class="label">Servidor Java</span>
+          <button type="button" class="copy-chip" id="footer-java-addr" data-copy="">—</button>
+        </div>
+      </div>
+      <div class="footer-col">
+        <h4>Loja</h4>
+        <a href="#/">Início</a>
+        <a href="#/loja">Todos os kits</a>
+        <a href="#/loja?cat=kits">Kits</a>
+        <a href="#/conta">Minha conta</a>
+      </div>
+      <div class="footer-col">
+        <h4>Ajuda</h4>
+        <a href="#/?sec=como-comprar">Como comprar</a>
+        <a href="#/?sec=faq">Perguntas frequentes</a>
+        <a href="#/recuperar-senha">Recuperar senha</a>
+        <a href="#/?sec=entrega">Entrega automática</a>
+      </div>
+      <div class="footer-col">
+        <h4>Suporte</h4>
+        <a href="#/?sec=faq" id="footer-support-email">Suporte por e-mail</a>
+        <a href="#/?sec=faq" id="footer-support-discord">Comunidade</a>
+        <span class="footer-note">Atendimento em até 24h úteis.</span>
+      </div>
+    </div>
+    <div class="container footer-bottom">
+      <span>© <span id="footer-year"></span> PRESTIGE CRAFT. Todos os direitos reservados.</span>
+      <span class="footer-legal">Pagamentos processados com verificação administrativa · Entrega validada no servidor</span>
+    </div>
+  </footer>
+
+  <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+  <div class="modal-root" id="modal-root"></div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>
